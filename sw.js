@@ -1,5 +1,5 @@
 // Made by Tools/pack-web.js. Joins the pieces of the big files and keeps everything on the device.
-const store = 'mds-f5c49b1216af', packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"size":42092861,"type":"application/wasm"}}, plain = ["./","index.html","app.webmanifest","icon-180.png","icon-512.png","Build/Web.loader.js"];
+const store = 'mds-2fb3c01ab5f1', packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"sizes":[9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,8891666],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"sizes":[78037],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"sizes":[9437184,1557383],"size":42092861,"type":"application/wasm"}}, plain = ["./","index.html","app.webmanifest","icon-180.png","icon-512.png","Build/Web.loader.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(store).then(c => c.addAll(plain.map(p => new Request(p, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Pieces that did not change stay; everything else of older versions goes.
@@ -24,21 +24,23 @@ async function get(url) {
   return r;
 }
 
-function joined(p) {
-  let i = 0, reader = null;
+function joined(p, e) {
+  let i = 0, reader = null, over;
+  e.waitUntil(new Promise(r => over = r));
   const pieces = new ReadableStream({
     async pull(out) {
       for (;;) {
         if (!reader) {
-          if (i === p.pieces.length) { out.close(); return; }
-          reader = (await get(new URL(p.pieces[i++], self.registration.scope).href)).body.getReader();
+          if (i === p.pieces.length) { out.close(); over(); return; }
+          try { reader = (await get(new URL(p.pieces[i++], self.registration.scope).href)).body.getReader(); }
+          catch (e) { over(); throw e; }
         }
         const { done, value } = await reader.read();
         if (!done) { out.enqueue(value); return; }
         reader = null;
       }
     },
-    cancel() { if (reader) reader.cancel(); }
+    cancel() { over(); if (reader) reader.cancel(); }
   });
   return new Response(pieces.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': p.type, 'Content-Length': String(p.size) } });
 }
@@ -47,6 +49,6 @@ self.addEventListener('fetch', e => {
   const here = self.registration.scope, url = e.request.url.split('?')[0].split('#')[0];
   if (e.request.method !== 'GET' || !url.startsWith(here)) return;
   const name = url.slice(here.length);
-  if (packed[name]) { e.respondWith(joined(packed[name])); return; }
+  if (packed[name]) { e.respondWith(joined(packed[name], e)); return; }
   if (name === '' || plain.includes(name)) e.respondWith(caches.open(store).then(c => c.match(name === '' ? './' : name)).then(r => r || fetch(e.request)));
 });

@@ -46,7 +46,7 @@ s.onload = () => createUnityInstance(document.getElementById('unity-canvas'), co
   .catch(e => { text.textContent = 'The game could not start: ' + e; });
 s.onerror = () => { text.textContent = 'The game files could not be loaded.'; };
 config.cacheControl = () => 'no-store';       // sw.js keeps the files
-const packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"size":42092861,"type":"application/wasm"}};
+const packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"sizes":[9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,8891666],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"sizes":[78037],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"sizes":[9437184,1557383],"size":42092861,"type":"application/wasm"}}, store = 'mds-2fb3c01ab5f1';
 async function unpack(name) {                   // without the helper: join the pieces here; they are then loaded again every time
   const p = packed[name];
   let i = 0;
@@ -75,13 +75,56 @@ async function helper() {
   await navigator.serviceWorker.register('sw.js');
   await Promise.race([ready, new Promise((r, no) => setTimeout(() => no('helper too slow'), 30000))]);
 }
+// Loads the pieces into the device's store before the game starts. The helper alone cannot do it: browsers stop it after about
+// 30 seconds, and a slow connection needs longer. What has arrived stays, so a broken download goes on where it stopped.
+async function bring() {
+  const c = await caches.open(store), had = new Set((await c.keys()).map(q => q.url)), files = [];
+  for (const p of Object.values(packed)) p.pieces.forEach((n, i) => files.push({ url: new URL(n, document.baseURI).href, size: p.sizes[i] }));
+  const whole = files.reduce((t, f) => t + f.size, 0), missing = files.filter(f => !had.has(f.url)), mb = n => Math.round(n / 1048576);
+  let done = whole - missing.reduce((t, f) => t + f.size, 0), full = false;
+  const show = () => { bar.style.width = Math.round(done / whole * 100) + '%'; text.textContent = 'Loading ' + mb(done) + ' of ' + mb(whole) + ' MB. Only the first time.'; };
+  if (!missing.length) return;
+  show();
+  async function one(f) {
+    for (let t = 1; ; t++) {
+      let got = 0;
+      try {
+        const stop = new AbortController(), parts = [];
+        let clock = setTimeout(() => stop.abort(), 20000);         // 20 seconds without anything: try again
+        const r = await fetch(f.url, { signal: stop.signal });
+        if (!r.ok) throw new Error('missing file (' + r.status + ')');
+        const reader = r.body.getReader();
+        for (;;) {
+          const { done: end, value } = await reader.read();
+          clearTimeout(clock);
+          if (end) break;
+          clock = setTimeout(() => stop.abort(), 20000);
+          parts.push(value); got += value.length; done += value.length; show();
+        }
+        if (got !== f.size) throw new Error('incomplete file');
+        try { await c.put(f.url, new Response(new Blob(parts), { headers: { 'Content-Type': 'application/octet-stream' } })); }
+        catch (e) { full = true; }                                  // no room on the device: the helper then loads from the network
+        return;
+      } catch (e) {
+        done -= got; show();
+        if (t >= 8) throw new Error('the download was interrupted. Check the internet and open the game again; it goes on where it stopped.');
+        await new Promise(r => setTimeout(r, Math.min(t * 1500, 6000)));
+      }
+    }
+  }
+  const next = async () => { while (missing.length && !full) await one(missing.shift()); };
+  await Promise.all([next(), next(), next()]);
+  bar.style.width = '0'; text.textContent = 'Starting the game.';
+}
 (async () => {
   try {
     if (typeof DecompressionStream === 'undefined') throw 'this browser is too old. Please update the iPad (16.4 or newer).';
-    try { await helper(); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); }
+    let helped = false;
+    try { await helper(); helped = true; if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); }
     catch (e) { console.log('MDS without helper: ' + e); for (const k of ['frameworkUrl', 'codeUrl', 'dataUrl']) config[k] = await unpack(config[k]); }
+    if (helped) await bring();
     document.body.appendChild(s);
-  } catch (e) { text.textContent = 'The game could not start: ' + e; }
+  } catch (e) { text.textContent = 'The game could not start: ' + (e.message || e); }
 })();
 document.addEventListener('gesturestart', e => e.preventDefault());
 </script>
