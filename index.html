@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MDS">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="app.webmanifest">
+<title>MDS</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0b0f16; overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; font-family: -apple-system, Roboto, sans-serif; color: #f2f4f8; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#wait, #turn { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #0b0f16; text-align: center; padding: 24px; }
+#turn { display: none; font-size: 22px; }
+h1 { margin: 0; font-size: 64px; color: #ffb81f; }
+#track { width: min(420px, 70vw); height: 10px; border-radius: 5px; background: #26303d; overflow: hidden; }
+#bar { width: 0; height: 100%; background: #ffb81f; }
+@media (orientation: portrait) { #turn { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="-1"></canvas>
+<div id="wait"><h1>MDS</h1><div id="track"><div id="bar"></div></div><div id="text">Loading. The first time takes longest.</div></div>
+<div id="turn">Turn your device sideways</div>
+<script>
+// Unity's touch code fails in browsers that can pause WebAssembly ("SuspendError"). Without that feature it takes its older, working path.
+try { delete WebAssembly.promising; delete WebAssembly.Suspending; } catch (e) { }
+const wait = document.getElementById('wait'), bar = document.getElementById('bar'), text = document.getElementById('text');
+const touch = navigator.maxTouchPoints > 1;
+const config = {
+  arguments: [], dataUrl: 'Build/Web.data.gz', frameworkUrl: 'Build/Web.framework.js.gz', codeUrl: 'Build/Web.wasm.gz',
+  streamingAssetsUrl: 'StreamingAssets', companyName: "MDS", productName: "MDS Malaysian Driving Simulator", productVersion: "0.6.0",
+  autoSyncPersistentDataPath: true,
+  // Tablets have very fine screens; drawing every dot would use too much memory.
+  devicePixelRatio: Math.min(window.devicePixelRatio || 1, touch ? 1.5 : 1),
+  showBanner: (m, type) => { if (type === 'error') { wait.style.display = 'flex'; text.textContent = m; } }
+};
+const s = document.createElement('script');
+s.src = 'Build/Web.loader.js';
+s.onload = () => createUnityInstance(document.getElementById('unity-canvas'), config, p => { bar.style.width = Math.round(p * 100) + '%'; })
+  .then(u => { window.mds = u; wait.style.display = 'none'; if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); })
+  .catch(e => { text.textContent = 'The game could not start: ' + e; });
+s.onerror = () => { text.textContent = 'The game files could not be loaded.'; };
+config.cacheControl = () => 'no-store';       // sw.js keeps the files
+const packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"size":42092861,"type":"application/wasm"}};
+async function unpack(name) {                   // without the helper: join the pieces here; they are then loaded again every time
+  const p = packed[name];
+  let i = 0;
+  const all = new ReadableStream({
+    reader: null,
+    async pull(out) {
+      for (;;) {
+        if (!this.reader) {
+          if (i === p.pieces.length) { out.close(); return; }
+          const r = await fetch(p.pieces[i++]);
+          if (!r.ok) throw new Error('missing file (' + r.status + ')');
+          this.reader = r.body.getReader();
+        }
+        const { done, value } = await this.reader.read();
+        if (!done) { out.enqueue(value); return; }
+        this.reader = null;
+      }
+    }
+  });
+  const whole = await new Response(all.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': p.type } }).blob();
+  return URL.createObjectURL(whole);
+}
+async function helper() {
+  if (!('serviceWorker' in navigator)) throw 'no helper';
+  const ready = new Promise(r => navigator.serviceWorker.controller ? r() : navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+  await navigator.serviceWorker.register('sw.js');
+  await Promise.race([ready, new Promise((r, no) => setTimeout(() => no('helper too slow'), 30000))]);
+}
+(async () => {
+  try {
+    if (typeof DecompressionStream === 'undefined') throw 'this browser is too old. Please update the iPad (16.4 or newer).';
+    try { await helper(); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); }
+    catch (e) { console.log('MDS without helper: ' + e); for (const k of ['frameworkUrl', 'codeUrl', 'dataUrl']) config[k] = await unpack(config[k]); }
+    document.body.appendChild(s);
+  } catch (e) { text.textContent = 'The game could not start: ' + e; }
+})();
+document.addEventListener('gesturestart', e => e.preventDefault());
+</script>
+</body>
+</html>
