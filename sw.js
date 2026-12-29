@@ -1,16 +1,20 @@
 // Made by Tools/pack-web.js. Joins the pieces of the big files and keeps everything on the device.
-const store = 'mds-2fb3c01ab5f1', packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-566b03cd86-00.bin","Build/Web.data-566b03cd86-01.bin","Build/Web.data-566b03cd86-02.bin","Build/Web.data-566b03cd86-03.bin","Build/Web.data-566b03cd86-04.bin","Build/Web.data-566b03cd86-05.bin","Build/Web.data-566b03cd86-06.bin","Build/Web.data-566b03cd86-07.bin","Build/Web.data-566b03cd86-08.bin","Build/Web.data-566b03cd86-09.bin","Build/Web.data-566b03cd86-10.bin","Build/Web.data-566b03cd86-11.bin","Build/Web.data-566b03cd86-12.bin","Build/Web.data-566b03cd86-13.bin"],"sizes":[9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,8891666],"size":191371076,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-d21fa8aa28-00.bin"],"sizes":[78037],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-5bcc43de4b-00.bin","Build/Web.wasm-5bcc43de4b-01.bin"],"sizes":[9437184,1557383],"size":42092861,"type":"application/wasm"}}, plain = ["./","index.html","app.webmanifest","icon-180.png","icon-512.png","Build/Web.loader.js"];
+const store = 'mds-9b8ec247360f', packed = {"Build/Web.data.gz":{"pieces":["Build/Web.data-ba5e51d0f6-00.bin","Build/Web.data-ba5e51d0f6-01.bin","Build/Web.data-ba5e51d0f6-02.bin","Build/Web.data-ba5e51d0f6-03.bin","Build/Web.data-ba5e51d0f6-04.bin","Build/Web.data-ba5e51d0f6-05.bin","Build/Web.data-ba5e51d0f6-06.bin","Build/Web.data-ba5e51d0f6-07.bin","Build/Web.data-ba5e51d0f6-08.bin","Build/Web.data-ba5e51d0f6-09.bin","Build/Web.data-ba5e51d0f6-10.bin","Build/Web.data-ba5e51d0f6-11.bin","Build/Web.data-ba5e51d0f6-12.bin","Build/Web.data-ba5e51d0f6-13.bin","Build/Web.data-ba5e51d0f6-14.bin","Build/Web.data-ba5e51d0f6-15.bin"],"sizes":[9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,9437184,4300217],"size":212596548,"type":"application/octet-stream"},"Build/Web.framework.js.gz":{"pieces":["Build/Web.framework.js-7826e30a3c-00.bin"],"sizes":[78037],"size":341521,"type":"application/javascript"},"Build/Web.wasm.gz":{"pieces":["Build/Web.wasm-3f422b04e8-00.bin","Build/Web.wasm-3f422b04e8-01.bin"],"sizes":[9437184,1583388],"size":42176163,"type":"application/wasm"}}, plain = ["./","index.html","app.webmanifest","icon-180.png","icon-512.png","Build/Web.loader.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(store).then(c => c.addAll(plain.map(p => new Request(p, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Pieces that did not change stay; everything else of older versions goes.
   const now = await caches.open(store), wanted = new Set(Object.values(packed).flatMap(p => p.pieces).map(p => new URL(p, self.registration.scope).href));
+  let older = false;
   for (const n of await caches.keys()) {
     if (!n.startsWith('mds-') || n === store) continue;
+    older = true;
     const old = await caches.open(n);
     for (const q of await old.keys()) if (wanted.has(q.url)) await now.put(q, await old.match(q));
     await caches.delete(n);
   }
   await self.clients.claim();
+  // A page of the version before is still open and has just begun to load: it starts again with the new version.
+  if (older) for (const w of await self.clients.matchAll({ type: 'window' })) w.navigate(w.url).catch(() => { });
 })()));
 
 async function get(url) {
